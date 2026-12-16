@@ -6,7 +6,7 @@
 
 ## 📥 Скачать расширение
 
-Последняя версия: **[sfua.zip]([https://github.com/olaynick/sfua/archive/refs/heads/main.zip](https://github.com/olaynick/sfua/releases))**  
+Последняя версия: *[[https://github.com/olaynick/sfua/archive/refs/heads/main.zip](https://github.com/olaynick/sfua/releases)]
 (архив содержит все файлы из ветки `main`)
 
 > ⚠️ Чтобы установить:  
