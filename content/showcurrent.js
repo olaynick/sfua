@@ -1,252 +1,283 @@
 // content/showcurrent.js
-
 if (!window.__SFUA_SHOWCURRENT_LOADED__) {
     window.__SFUA_SHOWCURRENT_LOADED__ = true;
+    console.log('SFUA ShowCurrent инициализирован (CAB Layout v3 - Correct Order)');
 
-    console.log('SFUA ShowCurrent инициализирован (v3.3)');
-
-    window.__SFUA__ = window.__SFUA__ || {};
-    window.__SFUA__.globalSessionCounter = window.__SFUA__.globalSessionCounter || 0;
-    window.__SFUA__.observer = null;
-
-    const mainStyles = `
-        [class^="btn_current_"] {
-            color: #04b;
-            cursor: pointer;
-            font-size: 12px;
-            margin-left: 10px;
-            display: inline-block;
-        }
-        [class^="btn_current_"]:hover { opacity: 0.8; }
-        [class^="btn_current_"][data-state="loading"] {
-            color: #555;
-            cursor: default;
-            pointer-events: none;
-        }
-        [class^="btn_current_"][data-state="done"] {
-            color: #0a0;
-            cursor: default;
-        }
-    `;
-
-    const ALLOWED_ELEMENTS = new Set([
+    // Типы событий, которые мы считаем важными для раскрытия
+    const ALLOWED_EVENT_TYPES = new Set([
         'tap', 'condition', 'open_screen', 'event', 'tabbar', 'authorization',
         'offline_tap', 'offline_open_screen', 'errorMetric', 'error', 'Deeplink',
-        'tech', 'push', 'open_error_screen', 'deeplink'
+        'tech', 'push', 'open_error_screen'
     ]);
 
-    function checkHasAnyClickable(sessionElement) {
-        const buttons = sessionElement.querySelectorAll('span.link__inner');
-        for (const btn of buttons) {
-            const text = btn.textContent.trim();
-            if (
-                /^(Все \d+ событи[яей]|Все \d+)$/.test(text) ||
-                /^\+\d+$/.test(text) ||
-                ALLOWED_ELEMENTS.has(text)
-            ) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    function addStyles(doc) {
-        if (doc.querySelector('link[data-sfua-showcurrent]')) return;
-
-        const link = doc.createElement('link');
+    function addStyles() {
+        if (document.querySelector('link[data-sfua-showcurrent]')) return;
+        const link = document.createElement('link');
         link.rel = 'stylesheet';
         link.href = chrome.runtime.getURL('content/styles/showcurrent.css');
         link.setAttribute('data-sfua-showcurrent', 'true');
-
-        link.onerror = () => console.error('SFUA SHOWCURRENT: Не удалось загрузить CSS');
-        link.onload = () => console.log('SFUA SHOWCURRENT: Стили загружены');
-
-        doc.head.appendChild(link);
+        document.head.appendChild(link);
     }
 
-    function processSessionElements(doc, isNew = false) {
-        const selector = 'div.profile-session_js_inited:not([class*="current_parent_"])';
-        const sessionElements = doc.querySelectorAll(selector);
+    /**
+     * Ищет все сессии на странице и добавляет кнопку "Развернуть события"
+     */
+    function processSessions() {
+        let sessions = document.querySelectorAll('.appmetr-user-profile-session:not(.sfua-processed)');
+        
+        // Fallback для поиска сессий
+        if (sessions.length === 0) {
+            const dateElements = document.querySelectorAll('[class*="__date"], [class*="session-date"]');
+            sessions = Array.from(dateElements).map(el => el.closest('[class*="session"]') || el.parentElement);
+            sessions = [...new Set(sessions)].filter(Boolean);
+        }
 
-        console.log(`SFUA SHOWCURRENT: Найдено ${sessionElements.length} сессий`);
+        if (sessions.length === 0) return;
 
-        if (sessionElements.length === 0) return;
+        sessions.forEach(session => {
+            if (session.classList.contains('sfua-processed')) return;
+            session.classList.add('sfua-processed');
 
-        let itemsProcessed = 0;
-        sessionElements.forEach(element => {
-            const className = `current_parent_${window.__SFUA__.globalSessionCounter}`;
-            element.classList.add(className);
-
-            const dateElement = element.querySelector('div.profile-session__date');
+            // 1. Находим элемент с датой/временем для позиционирования кнопки
+            let dateElement = session.querySelector('.appmetr-user-profile-session__header span');
+            
             if (!dateElement) {
-                window.__SFUA__.globalSessionCounter++;
+                const allTexts = Array.from(session.querySelectorAll('*'));
+                dateElement = allTexts.find(el => {
+                    const text = el.textContent.trim();
+                    return /\d{1,2}\s+(янв|фев|мар|апр|май|июн|июл|авг|сен|окт|ноя|дек)/i.test(text) && 
+                           (el.tagName.toLowerCase() === 'span' || el.tagName.toLowerCase() === 'div');
+                });
+            }
+
+            if (!dateElement) {
+                console.warn('[SFUA ShowCurrent] Не удалось найти элемент даты в сессии', session);
                 return;
             }
 
-            const hasAnyClickable = checkHasAnyClickable(element);
+            // Проверяем, нет ли уже нашей кнопки рядом
+            if (dateElement.nextElementSibling?.classList.contains('btn_current_show_btn')) return;
 
-            if (hasAnyClickable) {
-                if (!dateElement.nextElementSibling?.classList?.contains(`btn_current_${window.__SFUA__.globalSessionCounter}`)) {
-                    const button = doc.createElement('div');
-                    button.className = `btn_current_${window.__SFUA__.globalSessionCounter}`;
-                    button.textContent = "Развернуть события сессии";
-                    button.addEventListener('click', handleButtonClick);
-                    dateElement.insertAdjacentElement('afterend', button);
-                    itemsProcessed++;
-                }
-            } else {
-                const nextEl = dateElement.nextElementSibling;
-                if (!nextEl || !nextEl.classList?.contains('sfua_no_events_placeholder')) {
-                    if (nextEl && nextEl.classList?.contains('sfua_no_events_placeholder')) {
-                        nextEl.remove();
-                    }
-                    const placeholder = doc.createElement('div');
-                    placeholder.className = 'sfua_no_events_placeholder';
-                    placeholder.textContent = "События отсутствуют";
-                    placeholder.style.cssText = 'display: inline-block; font-size: 12px; color: #a0aec0; margin-left: 10px; user-select: none;';
-                    dateElement.insertAdjacentElement('afterend', placeholder);
-                    itemsProcessed++;
-                }
-            }
+            // 2. Создаем КНОПКУ
+            const btn = document.createElement('button');
+            btn.className = 'btn_current_show_btn';
+            
+            btn.style.cssText = `
+                margin-left: 10px;
+                cursor: pointer;
+                color: #04b;
+                font-size: 12px;
+                display: inline-block;
+                vertical-align: middle;
+                background: transparent;
+                border: 1px solid #04b;
+                border-radius: 8px;
+                padding: 2px 6px;
+                transition: all 0.2s ease;
+                white-space: nowrap;
+            `;
+            btn.textContent = "Развернуть события";
 
-            window.__SFUA__.globalSessionCounter++;
-        });
+            // 3. Вставляем кнопку СПРАВА от элемента с датой
+            dateElement.insertAdjacentElement('afterend', btn);
 
-        console.log(`SFUA SHOWCURRENT: Обработано сессий: ${itemsProcessed}`);
-    }
+            // 4. Логика клика
+            btn.addEventListener('click', async () => {
+                btn.disabled = true;
+                btn.textContent = "Раскрываю события...";
+                btn.style.opacity = '0.7';
+                btn.style.cursor = 'default';
 
-    function setupMutationObserver(doc) {
-        if (window.__SFUA__.observer) {
-            window.__SFUA__.observer.disconnect();
-        }
-
-        window.__SFUA__.observer = new MutationObserver(mutations => {
-            mutations.forEach(mutation => {
-                if (mutation.addedNodes.length) {
-                    processSessionElements(doc, true);
+                try {
+                    await expandSessionEvents(session);
+                    
+                    btn.textContent = "События загружены";
+                    btn.style.color = '#0a0';
+                    btn.style.borderColor = '#0a0';
+                    btn.style.opacity = '1';
+                    // Оставляем кнопку активной, но с новым статусом
+                    
+                } catch (err) {
+                    console.error('[SFUA ShowCurrent] Ошибка при раскрытии:', err);
+                    btn.textContent = "Ошибка";
+                    btn.style.color = "#e53e3e";
+                    btn.style.borderColor = "#e53e3e";
+                    btn.style.opacity = '1';
+                    btn.disabled = false;
                 }
             });
         });
-
-        window.__SFUA__.observer.observe(doc.body, {
-            childList: true,
-            subtree: true
-        });
     }
 
-    function delay(ms) {
-        return new Promise(resolve => setTimeout(resolve, ms));
-    }
+    /**
+     * Основная функция раскрытия событий в конкретной сессии
+     * Порядок действий:
+     * 1. Нажать "Все оставшиеся события" (Load All)
+     * 2. Нажать "+N" (Expand Details)
+     * 3. Повторная проверка "+N" (если появились новые)
+     * 4. Раскрыть аккордеоны самих событий
+     */
+    async function expandSessionEvents(sessionContainer) {
+        
+        // === ШАГ 1: Кликаем по кнопке "Все оставшиеся события" / "Показать ещё" ===
+        // Сначала грузим весь список событий, чтобы потом работать с ними
+        
+        const loadAllButtons = sessionContainer.querySelectorAll('.button__text');
+        let loadedAll = false;
 
-    // === ЕДИНЫЙ МЕТОД КЛИКА С ДОБАВЛЕНИЕМ КЛАССА ===
-    function simulateClickWithCheck(element) {
-        if (!element || element.classList.contains('span_checked')) {
-            return;
+        for (const textEl of loadAllButtons) {
+            const text = textEl.textContent.trim().toLowerCase();
+            
+            // Ищем именно глобальную загрузку всех событий
+            if (text.includes('все оставшиеся') || text.includes('показать все') || text.includes('ещё')) {
+                 let clickTarget = textEl.closest('button, div[class*="button"], a');
+                 
+                if (!clickTarget) {
+                    clickTarget = textEl.parentElement;
+                }
+
+                if (clickTarget && !clickTarget.classList.contains('sfua-clicked-loadall')) {
+                    clickTarget.click();
+                    clickTarget.classList.add('sfua-clicked-loadall');
+                    loadedAll = true;
+                    // Ждем дольше, так как это может вызвать запрос к API
+                    await new Promise(r => setTimeout(r, 1500)); 
+                }
+            }
         }
 
-        // 1. Кликаем
-        element.click();
+        // Если не нашли явную кнопку "Все", но есть "Ещё N", кликнем её тоже (на всякий случай)
+        if (!loadedAll) {
+             for (const textEl of loadAllButtons) {
+                const text = textEl.textContent.trim().toLowerCase();
+                if (text.startsWith('ещё')) {
+                     let clickTarget = textEl.closest('button, div[class*="button"], a');
+                    if (!clickTarget) clickTarget = textEl.parentElement;
 
-        // 2. Добавляем класс — как при ручном клике
-        element.classList.add('span_checked');
-
-        // 3. Можно отправить событие
-        element.dispatchEvent(new CustomEvent('sfua:spanToggled', {
-            bubbles: true,
-            detail: { checked: true }
-        }));
-    }
-
-    async function handleButtonClick(event) {
-        event.preventDefault();
-        event.stopPropagation();
-
-        const button = event.currentTarget;
-        const currentState = button.getAttribute('data-state');
-        if (currentState === 'loading' || currentState === 'done') return;
-
-        console.log(`SFUA SHOWCURRENT: Нажата кнопка ${button.className}`);
-        button.setAttribute('data-state', 'loading');
-        button.textContent = "Загрузка...";
-
-        try {
-            const sessionIndex = parseInt(button.className.split('_').pop());
-            const parent = button.ownerDocument.querySelector(`.current_parent_${sessionIndex}`);
-            if (!parent) throw new Error('Parent not found');
-
-            // 1. "Все N событий"
-            const allEventsButtons = [...parent.querySelectorAll('span.link__inner')]
-            .filter(btn => 
-                /^(Все \d+ событи[яей]|Все \d+)$/.test(btn.textContent.trim()) &&
-                !btn.classList.contains('span_checked')
-            );
-            console.log(`"Все N": ${allEventsButtons.length}`);
-            for (const btn of allEventsButtons) {
-                simulateClickWithCheck(btn);
-                console.log(`Клик по "${btn.textContent.trim()}"`);
-                await delay(2000);
+                    if (clickTarget && !clickTarget.classList.contains('sfua-clicked-loadmore-initial')) {
+                        clickTarget.click();
+                        clickTarget.classList.add('sfua-clicked-loadmore-initial');
+                        await new Promise(r => setTimeout(r, 800));
+                    }
+                }
             }
+        }
 
-            // 2. "+N"
-            const plusButtons = [...parent.querySelectorAll('span.link__inner')]
-                .filter(btn => 
-                    /^\+\d+$/.test(btn.textContent.trim()) &&
-                    !btn.classList.contains('span_checked')
-                );
-            console.log(`"+N": ${plusButtons.length}`);
-            for (const btn of plusButtons) {
-                simulateClickWithCheck(btn);
-                console.log(`Клик по "${btn.textContent.trim()}"`);
-                await delay(300 + Math.random() * 200);
+        // === ШАГ 2 & 3: Кликаем по всем кнопкам "+N" (Раскрытие деталей) ===
+        // Делаем это циклом, пока остаются неподтвержденные "+"
+        
+        let hasPlusButtons = true;
+        let iterationCount = 0;
+        const MAX_ITERATIONS = 5; // Защита от бесконечного цикла
+
+        while (hasPlusButtons && iterationCount < MAX_ITERATIONS) {
+            iterationCount++;
+            hasPlusButtons = false;
+
+            const plusButtons = sessionContainer.querySelectorAll('.button__text');
+            
+            for (const textEl of plusButtons) {
+                const text = textEl.textContent.trim();
+                
+                // Регулярка для "+цифра"
+                if (/^\+\d+$/.test(text)) {
+                    let clickTarget = textEl.closest('button, div[class*="button"], a');
+                    if (!clickTarget) {
+                        clickTarget = textEl.parentElement;
+                    }
+
+                    // Если еще не кликали по этому конкретному элементу в этой итерации
+                    if (clickTarget && !clickTarget.classList.contains('sfua-clicked-plus-current')) {
+                        clickTarget.click();
+                        clickTarget.classList.add('sfua-clicked-plus-current');
+                        hasPlusButtons = true; // Флаг, что были найдены новые кнопки
+                        
+                        // Небольшая пауза между кликами, чтобы интерфейс успел отреагировать
+                        await new Promise(r => setTimeout(r, 300));
+                    }
+                }
             }
-
-            if (plusButtons.length) await delay(1000);
-
-            // 3. ALLOWED_ELEMENTS
-            const otherButtons = [...parent.querySelectorAll('span.link__inner')]
-                .filter(btn => 
-                    ALLOWED_ELEMENTS.has(btn.textContent.trim()) &&
-                    !btn.classList.contains('span_checked')
-                );
-            console.log(`Разрешённые: ${otherButtons.length}`);
-            for (const btn of otherButtons) {
-                simulateClickWithCheck(btn);
-                console.log(`Клик по "${btn.textContent.trim()}"`);
-                await delay(300 + Math.random() * 200);
+            
+            // Если были клики, ждем немного, прежде чем проверять снова (возможны каскадные открытия)
+            if (hasPlusButtons) {
+                await new Promise(r => setTimeout(r, 500));
             }
+        }
 
-            button.setAttribute('data-state', 'done');
-            button.textContent = "События загружены";
-
-        } catch (error) {
-            console.error('SFUA Error:', error);
-            button.textContent = "Ошибка!";
-            button.removeAttribute('data-state');
+        // === ШАГ 4: Раскрываем сами события (аккордеоны) ===
+        // Теперь, когда все данные загружены и детали (+N) раскрыты, открываем карточки событий
+        
+        const timelineItems = sessionContainer.querySelectorAll('.appmetr-timeline-item');
+        
+        for (const item of timelineItems) {
+            // Ищем переключатель (стрелочку или заголовок события)
+            const toggle = item.querySelector('.appmetr-timeline-item__toggle, .appmetr-timeline-item__expander');
+            
+            if (toggle && !toggle.classList.contains('sfua-expanded')) {
+                // Проверяем тип события
+                const nameSpan = item.querySelector('.appmetr-timeline-item__name span.link__inner, .link__inner');
+                
+                if (nameSpan) {
+                    const eventType = nameSpan.textContent.trim().toLowerCase();
+                    if (ALLOWED_EVENT_TYPES.has(eventType)) {
+                        toggle.click();
+                        toggle.classList.add('sfua-expanded');
+                        // Пауза между кликами по разным событиям
+                        await new Promise(r => setTimeout(r, 150));
+                    }
+                }
+            }
+        }
+        
+        // Дополнительная страховка: поиск скрытых блоков по стилям (max-height: 0)
+        // Иногда React/Vue оставляет контент в DOM, но скрывает его через стили
+        const collapsedBlocks = sessionContainer.querySelectorAll('[style*="max-height: 0px"], [style*="height: 0px"]');
+        for (const block of collapsedBlocks) {
+             const trigger = block.previousElementSibling?.querySelector('[class*="toggle"], [class*="expander"]') ||
+                             block.parentElement?.querySelector('[class*="toggle"], [class*="expander"]');
+             if (trigger && !trigger.classList.contains('sfua-force-opened')) {
+                 trigger.click();
+                 trigger.classList.add('sfua-force-opened');
+                 await new Promise(r => setTimeout(r, 100));
+             }
         }
     }
 
-    function initForDocument(doc) {
-        addStyles(doc);
-        processSessionElements(doc);
-        setupMutationObserver(doc);
+    function init() {
+        addStyles();
+        processSessions();
 
-        setTimeout(() => processSessionElements(doc, true), 3000);
-    }
-
-    function initialize() {
-        initForDocument(document);
-
-        window.addEventListener('unload', () => {
-            if (window.__SFUA__.observer) window.__SFUA__.observer.disconnect();
+        // Следим за динамической подгрузкой новых сессий
+        const observer = new MutationObserver((mutations) => {
+            let needsProcessing = false;
+            mutations.forEach((mutation) => {
+                if (mutation.addedNodes.length) {
+                    mutation.addedNodes.forEach(node => {
+                        if (node.nodeType === Node.ELEMENT_NODE) {
+                            if (node.matches('.appmetr-user-profile-session') || node.querySelector('.appmetr-user-profile-session')) {
+                                needsProcessing = true;
+                            }
+                        }
+                    });
+                }
+            });
+            if (needsProcessing) {
+                setTimeout(processSessions, 200);
+            }
         });
+
+        const targetNode = document.querySelector('.appmetr-user-profile-screen__content') || 
+                           document.querySelector('.screen__content-wrapper') || 
+                           document.body;
+        
+        if (targetNode) {
+            observer.observe(targetNode, { childList: true, subtree: true });
+        }
     }
 
-    if (document.readyState === 'complete' || document.readyState === 'interactive') {
-        setTimeout(initialize, 0);
+    if (document.readyState === 'complete') {
+        init();
     } else {
-        document.addEventListener('DOMContentLoaded', initialize);
-        window.addEventListener('load', initialize);
+        window.addEventListener('load', init);
     }
-} else {
-    console.log('SFUA SHOWCURRENT: Уже загружен');
 }

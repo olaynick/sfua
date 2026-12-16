@@ -1,7 +1,7 @@
 /* background/styles/userinfo.css */
 
 .userinfo_container {
-    margin-top: 0;
+    padding-left: 15px;
     width: 100%;
     min-height: 100px;
     color: rgb(51, 51, 51);
@@ -55,7 +55,7 @@
     margin-bottom: 5px;
     font-size: 14px;
     border: none;
-    border-radius: 5px;
+    border-radius: 12px;
     cursor: pointer;
     overflow: hidden;
     position: relative;
@@ -85,4 +85,9 @@
 table.profile-info-table__table {
     transform-origin: top;
     transition: transform 0.3s ease-out;
+}
+
+.sfua-id-container {
+    margin-top: 0; /* Убираем лишний отступ сверху, так как он идет следом за userinfo */
+    margin-bottom: 15px;
 }

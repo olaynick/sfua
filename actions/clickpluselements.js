@@ -1,18 +1,24 @@
 // actions/clickpluselements.js
-
 (async function () {
-    console.log("Скрипт 'Загрузить дополнительные события' запущен");
-
-    const { eventType } = await chrome.runtime.sendMessage({ action: "getSearchParams" });
+    console.log("Скрипт 'Загрузить дополнительные события (+N)' запущен (CAB Layout v9 - Deep Search for Events)");
+    
+    let eventType = 0;
+    try {
+        const paramsResponse = await chrome.runtime.sendMessage({ action: "getSearchParams" });
+        eventType = paramsResponse.eventType ?? 0;
+    } catch (error) {
+        console.error("Ошибка при получении параметров:", error);
+        return;
+    }
 
     const eventMapping = {
         0: "tap", 1: "open_screen", 2: "condition", 3: "event",
-        4: "authorization", 5: "tabbar", 6: "deeplink", 7: "tech",
+        4: "authorization", 5: "tabbar", 6: "Deeplink", 7: "tech",
         8: "error", 9: "open_error", 10: "open_error_screen",
         11: "errorMetric", 12: "offline_tap"
     };
-
-    const selectedEvent = eventMapping[eventType] || "tap";
+    const selectedEventName = eventMapping[eventType] || "tap";
+    console.log(`[clickpluselements] Ищем детали только для события: "${selectedEventName}"`);
 
     function getRandomPause(count) {
         let pause;
@@ -26,73 +32,141 @@
         return { value: pause };
     }
 
-    function getRelevantPlusElements(selectedEvent) {
-        const iframe = document.querySelector('iframe.iframe-integration__iframe');
-        if (!iframe) return [];
-        const iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
-        const eventNameElements = Array.from(
-            iframeDoc.querySelectorAll('.profile-session__event-name-link .link__inner')
-        ).filter(el => el.textContent.trim().toLowerCase() === selectedEvent.toLowerCase());
+    /**
+     * Глобальный поиск кнопок "+N" с глубокой проверкой контекста
+     */
+    function findUnexpandedPlusButtons(selectedEventName) {
+        // 1. Находим ВСЕ span.button__text во всем документе
+        const allSpans = Array.from(document.querySelectorAll('span.button__text'));
+        
+        // 2. Фильтруем те, которые выглядят как "+цифра"
+        const plusSpans = allSpans.filter(el => /^\+\d+$/.test(el.textContent.trim()));
+        
+        const targets = [];
 
-        const plusElements = [];
-        eventNameElements.forEach(eventNameEl => {
-            const eventContainer = eventNameEl.closest('.profile-session__event-description_type_client');
-            if (eventContainer) {
-                const plusEl = eventContainer.querySelector('.profile-session__expander-link .link__inner:not(.clicked)');
-                if (plusEl && plusEl.textContent.trim().startsWith('+')) {
-                    plusElements.push({ element: plusEl, parent: eventContainer });
+        for (const textEl of plusSpans) {
+            // 3. Определяем родительский блок события
+            // В CAB карточка события обычно имеет класс .appmetr-timeline-item
+            let contextItem = textEl.closest('.appmetr-timeline-item');
+            
+            // Если не нашли по жесткому классу, пропускаем
+            if (!contextItem) continue;
+
+            // 4. Проверяем имя события внутри этого контекста
+            // Ищем любой элемент, который содержит текст имени события.
+            // Это может быть span.link__inner, div.name, или просто текстовый узел.
+            
+            // Вариант А: Точный поиск по известным классам
+            let nameSpan = contextItem.querySelector('.appmetr-timeline-item__name span.link__inner') || 
+                           contextItem.querySelector('.link__inner');
+            
+            let itemName = null;
+            if (nameSpan) {
+                itemName = nameSpan.textContent.trim().toLowerCase();
+            } else {
+                // Вариант Б: Эвристика — ищем любое слово, совпадающее с названием события,
+                // но исключаем само название кнопки "+N"
+                const fullText = contextItem.innerText.toLowerCase();
+                if (fullText.includes(selectedEventName)) {
+                     // Допустим, это оно, но нужно исключить ложные срабатывания
+                     // Для простоты предположим, что если класс timeline-item найден, 
+                     // и там есть текст события, то это наш кандидат.
+                     itemName = selectedEventName; // Принудительно считаем, что это наше событие, если найдено в тексте
                 }
             }
-        });
-        return plusElements;
+
+            // Строгая проверка типа
+            if (itemName !== selectedEventName.toLowerCase()) {
+                continue;
+            }
+
+            // 5. Находим кликабельного родителя (обычно button)
+            let clickTarget = textEl.closest('button');
+            if (!clickTarget) clickTarget = textEl.parentElement;
+
+            // 6. Проверка на уже обработанные
+            if (clickTarget && !clickTarget.hasAttribute('data-sfua-plus-clicked')) {
+                targets.push({
+                    element: clickTarget,
+                    textElement: textEl,
+                    parentItem: contextItem
+                });
+            }
+        }
+
+        return targets;
     }
 
-    async function clickRelevantElements() {
-        console.log(`Выбранное событие: ${selectedEvent}`);
+    async function clickRelevantElementsWithRetry(maxWaves = 10) {
         let waveNum = 1;
+        let totalClicked = 0;
 
-        while (true) {
-            const elements = getRelevantPlusElements(selectedEvent);
-            const count = elements.length;
+        while (waveNum <= maxWaves) {
+            console.log(`[Wave ${waveNum}] Поиск нераскрытых '+N' для "${selectedEventName}"...`);
+            
+            const unexpandedButtons = findUnexpandedPlusButtons(selectedEventName);
+            const count = unexpandedButtons.length;
+            
+            console.log(`[Wave ${waveNum}] Найдено новых кнопок: ${count}`);
 
-            if (count === 0) break;
+            if (count === 0) {
+                if (waveNum === 1) {
+                    console.log('[clickpluselements] С первого раза ничего не найдено. Ждем загрузки DOM...');
+                    await new Promise(r => setTimeout(r, 2000)); // Даём время на рендер после loadallevents
+                    waveNum++; 
+                    continue;
+                }
+                console.log('[clickpluselements] Больше нет нераскрытых деталей. Завершение.');
+                break;
+            }
 
-            const updateProgress = window.sfuaProgress?.startProgress
-                ? window.sfuaProgress.startProgress(`Загружаю дополнительные события (волна ${waveNum})`, count)
-                : null;
+            totalClicked += count;
 
-            for (let i = 0; i < count; i++) {
-                const { element, parent } = elements[i];
-                try {
-                    element.classList.add('clicked');
-                    parent.classList.add(`wave_${waveNum}`);
-                    element.click();
+            if (typeof window.sfuaProgress !== 'undefined') {
+                window.sfuaProgress.setStep(3, `Раскрываю детали (${selectedEventName}): волна ${waveNum}`);
+                const updateProgress = window.sfuaProgress.startProgress(`Раскрываю детали`, count);
+                
+                for (let i = 0; i < count; i++) {
+                    const { element: clickTarget, textElement } = unexpandedButtons[i];
+                    
+                    try {
+                        clickTarget.setAttribute('data-sfua-plus-clicked', 'true');
+                        console.log(`[Wave ${waveNum}] Клик ${i + 1}/${count}: ${textElement.textContent}`);
+                        
+                        // Dispatch event for React compatibility
+                        clickTarget.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
 
-                    if (updateProgress && typeof window.sfuaProgress?.updateProgress === 'function') {
-                        window.sfuaProgress.updateProgress(() => {
-                            updateProgress(i + 1);
-                        });
+                        if (updateProgress && typeof window.sfuaProgress?.updateProgress === 'function') {
+                            window.sfuaProgress.updateProgress(() => updateProgress(i + 1));
+                        }
+
+                        await new Promise(resolve => setTimeout(resolve, getRandomPause(count).value));
+                    } catch (error) {
+                        console.error('Ошибка при клике:', error);
                     }
-
-                    const currentPause = getRandomPause(count);
-                    if (i < count - 1) {
-                        await new Promise(resolve => setTimeout(resolve, currentPause.value));
-                    }
-                } catch (error) {
-                    console.error('Ошибка при клике:', error);
+                }
+            } else {
+                for (let i = 0; i < count; i++) {
+                    const { element: clickTarget, textElement } = unexpandedButtons[i];
+                    clickTarget.setAttribute('data-sfua-plus-clicked', 'true');
+                    clickTarget.click();
+                    await new Promise(r => setTimeout(r, getRandomPause(count).value));
                 }
             }
 
-            await new Promise(resolve => setTimeout(resolve, 3000));
+            // Ждем обновления DOM после массовых кликов
+            await new Promise(resolve => setTimeout(resolve, 1500));
             waveNum++;
         }
 
-        // ✅ Убираем setStep(4, ...) — пусть clickeventelements сам управляет прогрессом
-        console.log('Запускаем clickeventelements.js через 1 секунду');
+        console.log(`Все детали (+N) раскрыты. Всего кликов: ${totalClicked}. Переход к clickeventelements.js`);
         setTimeout(() => {
             chrome.runtime.sendMessage({ action: "executeClickEventElements" });
         }, 1000);
     }
 
-    await clickRelevantElements();
+    // Запускаем с небольшой задержкой, чтобы loadallevents успел отработать
+    setTimeout(() => {
+        clickRelevantElementsWithRetry();
+    }, 500);
 })();

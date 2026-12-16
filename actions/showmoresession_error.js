@@ -1,70 +1,64 @@
 // actions/showmoresession_error.js
-
 (function () {
-    console.log("Скрипт 'Поиск ошибок: Показать больше сессий' запущен");
-
+    console.log("Скрипт 'Поиск ошибок: Показать больше сессий' запущен (CAB Layout)");
+    
     let clickCount = 0;
     const maxClicksBeforeDelay = 10;
     const shortDelay = 3000;
     const longDelay = 5000;
 
+    function findLoadMoreButton() {
+        // Ищем кнопку "Показать больше" или аналогичную в основном документе
+        const buttons = Array.from(document.querySelectorAll('button'));
+        
+        return buttons.find(btn => {
+            const textSpan = btn.querySelector('.button__text') || btn;
+            const text = textSpan.textContent.trim().toLowerCase();
+            return text.includes('показать больше') || 
+                   text.includes('загрузить ещё') || 
+                   text.includes('ещё сессии');
+        });
+    }
+
+    function isElementVisible(element) {
+        if (!element) return false;
+        return element.offsetWidth > 0 &&
+               element.offsetHeight > 0 &&
+               getComputedStyle(element).visibility !== 'hidden' &&
+               getComputedStyle(element).display !== 'none';
+    }
+
     function clickShowMoreButton() {
-        const iframe = document.querySelector('iframe.iframe-integration__iframe');
-        if (!iframe) {
-            console.warn("Iframe не найден. Повтор через 2 сек.");
-            setTimeout(clickShowMoreButton, 2000);
-            return;
-        }
-
-        let iframeDoc;
-        try {
-            iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
-        } catch (e) {
-            console.error("Нет доступа к iframe (CSP/Sandbox):", e);
-            setTimeout(clickShowMoreButton, 3000);
-            return;
-        }
-
-        if (!iframeDoc) {
-            console.warn("Не удалось получить document iframe");
-            setTimeout(clickShowMoreButton, 3000);
-            return;
-        }
-
-        const button = iframeDoc.querySelector('.profile-sessions-history__show-more-sessions-button');
+        const button = findLoadMoreButton();
 
         if (button && isElementVisible(button)) {
             console.log(`Кликаем на 'Показать больше сессий' (клик #${++clickCount})`);
+            
             const clickEvent = new MouseEvent('click', {
                 bubbles: true,
                 cancelable: true,
                 view: window
             });
             button.dispatchEvent(clickEvent);
+            try { button.click(); } catch(e) {}
 
             const delay = clickCount >= maxClicksBeforeDelay ? longDelay : shortDelay;
             setTimeout(clickShowMoreButton, delay);
         } else {
-            console.log("Кнопка больше не найдена. Переходим к loadallevents_error.js");
-
-            // Обновляем прогресс
+            console.log("Кнопка 'Показать больше' не найдена или скрыта. Завершаем.");
+            
+            // === Обновляем прогресс-бар ===
             if (window.sfuaErrorProgress) {
                 window.sfuaErrorProgress.setStep(2, "Загружаю события");
             }
-
-            // Запускаем следующий скрипт
+            
+            // === Запускаем следующий скрипт (loadallevents_error.js) ===
             chrome.runtime.sendMessage({ action: "executeLoadAllEventsError" });
         }
     }
 
-    function isElementVisible(element) {
-        return element &&
-               element.offsetWidth > 0 &&
-               element.offsetHeight > 0 &&
-               getComputedStyle(element).visibility !== 'hidden' &&
-               getComputedStyle(element).display !== 'none';
-    }
-
-    // Запускаем
-    clickShowMoreButton();
+    // Запускаем с небольшой задержкой
+    setTimeout(() => {
+        clickShowMoreButton();
+    }, 1000);
 })();

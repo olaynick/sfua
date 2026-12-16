@@ -1,124 +1,107 @@
 // actions/loadallevents.js
-
 (async function () {
-    console.log("Скрипт 'Все события' запущен");
+    console.log("Скрипт 'Все события' запущен (CAB Layout v7 - Recursive Load All for Events)");
 
     function getRandomPause(count) {
         let pause;
-        if (count >= 1 && count <= 50) {
-            pause = Math.random() * (300 - 100) + 100;
-        } else if (count >= 51 && count <= 200) {
-            pause = Math.random() * (500 - 300) + 300;
-        } else if (count >= 201 && count <= 500) {
-            pause = Math.random() * (700 - 500) + 500;
-        } else if (count >= 501 && count <= 1000) {
-            pause = Math.random() * (1000 - 700) + 700;
-        } else if (count >= 1001 && count <= 2000) {
-            pause = Math.random() * (2000 - 1000) + 1000;
-        } else if (count > 2000) {
-            pause = Math.random() * (4000 - 2000) + 2000;
-        } else {
-            pause = 300;
-        }
+        if (count >= 1 && count <= 50) pause = Math.random() * (300 - 100) + 100;
+        else if (count >= 51 && count <= 200) pause = Math.random() * (500 - 300) + 300;
+        else if (count >= 201 && count <= 500) pause = Math.random() * (700 - 500) + 500;
+        else if (count >= 501 && count <= 1000) pause = Math.random() * (1000 - 700) + 700;
+        else if (count >= 1001 && count <= 2000) pause = Math.random() * (2000 - 1000) + 1000;
+        else if (count > 2000) pause = Math.random() * (4000 - 2000) + 2000;
+        else pause = 300;
         return { value: Math.max(100, pause) };
     }
 
-    function loadAllEvents() {
-        const iframe = document.querySelector('iframe.iframe-integration__iframe');
-        if (!iframe) {
-            console.error('[loadallevents] Iframe не найден');
+    // Рекурсивная функция загрузки всех событий
+    async function loadAllEventsRecursive(iteration = 1) {
+        const maxIterations = 20; // Защита от бесконечного цикла
+        if (iteration > maxIterations) {
+            console.warn('[loadallevents] Достигнут лимит итераций.');
             proceedToNextStep();
             return;
         }
 
-        let iframeDoc;
-        try {
-            iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
-        } catch (e) {
-            console.error('[loadallevents] Ошибка доступа к iframe:', e);
-            proceedToNextStep();
-            return;
-        }
+        // Ищем ТОЛЬКО кнопки "Все оставшиеся события" или "Показать все"
+        // Исключаем "Ещё N", так как они могут быть промежуточными
+        const allSpans = document.querySelectorAll('span.button__text');
+        const targets = [];
 
-        if (!iframeDoc) {
-            console.error('[loadallevents] iframeDoc пустой');
-            proceedToNextStep();
-            return;
-        }
+        for (const span of allSpans) {
+            const text = span.textContent.trim();
+            
+            // Паттерн для "Все ... событий"
+            // Примеры: "Все оставшиеся события (28)", "Показать все события"
+            if (/Все\s+(оставшиеся\s+)?\d+\s*(событи[яй]|событие)/i.test(text) || 
+                /Показать\s+все/i.test(text)) {
+                
+                let btn = span.closest('button');
+                if (!btn) btn = span.parentElement;
 
-        // Ждём, пока загрузится хотя бы один элемент
-        setTimeout(() => {
-            const elements = Array.from(iframeDoc.querySelectorAll('.link__inner'));
-            const filteredElements = elements.filter(el => {
-                const text = el.innerText?.trim() || '';
-                return /Все \d+(\s(событи[яй]|событие))?/.test(text);
-            });
-
-            const count = filteredElements.length;
-            console.log(`[loadallevents] Найдено "Все N событий": ${count}`);
-
-            if (count === 0) {
-                console.log('[loadallevents] Нет элементов для клика — переходим дальше');
-                proceedToNextStep();
-                return;
-            }
-
-            // === Обновляем прогресс ===
-            if (typeof window.sfuaProgress !== 'undefined') {
-                window.sfuaProgress.setStep(2, "Загружаю события");
-
-                // Добавляем "N из X" только после того, как count известен
-                const updateProgress = window.sfuaProgress.startProgress("Загружаю события", count);
-
-                let index = 0;
-                const startTime = Date.now();
-
-                function clickNext() {
-                    if (index < filteredElements.length) {
-                        const el = filteredElements[index];
-                        const text = el.innerText?.trim() || 'неизвестно';
-
-                        try {
-                            el.click();
-                            console.log(`[loadallevents] Клик ${index + 1}/${count}: ${text}`);
-
-                            // Обновляем прогресс
-                            window.sfuaProgress.updateProgress(() => {
-                                updateProgress(index + 1);
-                            });
-
-                            index++;
-                            const pause = getRandomPause(count).value;
-                            setTimeout(clickNext, pause);
-                        } catch (err) {
-                            console.error('[loadallevents] Ошибка клика:', err);
-                            index++;
-                            setTimeout(clickNext, 500);
-                        }
-                    } else {
-                        const duration = ((Date.now() - startTime) / 1000).toFixed(1);
-                        console.log(`[loadallevents] ✅ Все клики выполнены за ${duration} сек`);
-                        window.sfuaProgress.setStep(3, "Загружаю дополнительные события");
-                        proceedToNextStep();
-                    }
+                // Проверяем, не нажимали ли мы эту кнопку в этой сессии выполнения
+                if (btn && !btn.hasAttribute('data-sfua-loadall-done')) {
+                    targets.push({ element: btn, text: text });
                 }
-
-                // Запускаем цикл
-                clickNext();
-            } else {
-                console.warn('[loadallevents] window.sfuaProgress не определён');
-                proceedToNextStep();
             }
-        }, 1000); // Даём время на рендер
+        }
+
+        const count = targets.length;
+        console.log(`[loadallevents] Итерация ${iteration}: Найдено кнопок "Все события": ${count}`);
+
+        if (count === 0) {
+            console.log('[loadallevents] Больше нет кнопок "Все события". Завершение загрузки.');
+            proceedToNextStep();
+            return;
+        }
+
+        // Обновляем прогресс бар
+        if (typeof window.sfuaProgress !== 'undefined') {
+            window.sfuaProgress.setStep(2, "Загружаю события");
+            const updateProgress = window.sfuaProgress.startProgress("Загружаю события", count);
+            
+            for (let i = 0; i < count; i++) {
+                const { element: btn, text } = targets[i];
+                
+                try {
+                    btn.setAttribute('data-sfua-loadall-done', 'true');
+                    console.log(`[loadallevents] Клик ${i + 1}/${count}: ${text}`);
+                    
+                    // Dispatch event for React compatibility
+                    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                    
+                    if (updateProgress && typeof window.sfuaProgress?.updateProgress === 'function') {
+                        window.sfuaProgress.updateProgress(() => updateProgress(i + 1));
+                    }
+
+                    await new Promise(r => setTimeout(r, getRandomPause(count).value));
+                } catch (err) {
+                    console.error('[loadallevents] Ошибка клика:', err);
+                }
+            }
+        } else {
+             for (const { element: btn } of targets) {
+                btn.click();
+                await new Promise(r => setTimeout(r, 300));
+            }
+        }
+
+        // Ждем обновления DOM после кликов, чтобы увидеть, появились ли новые кнопки
+        await new Promise(r => setTimeout(r, 2000));
+        
+        // Рекурсивный вызов для проверки новых кнопок
+        await loadAllEventsRecursive(iteration + 1);
     }
 
     function proceedToNextStep() {
-        console.log('[loadallevents] Переход к следующему шагу...');
+        console.log('[loadallevents] Переход к следующему шагу (clickpluselements)...');
         setTimeout(() => {
             chrome.runtime.sendMessage({ action: "executeClickPlusElement" });
-        }, 3000);
+        }, 2000);
     }
 
-    // Запускаем
-    loadAllEvents();
+    // Запуск
+    setTimeout(() => {
+        loadAllEventsRecursive(1);
+    }, 1500);
 })();

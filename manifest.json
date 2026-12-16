@@ -1,16 +1,22 @@
 {
   "manifest_version": 3,
   "name": "SFUA FE",
-  "version": "6.3.56",
+  "version": "7.0.0",
   "description": "Автоматизация анализа пользовательских сессий в Яндекс AppMetrica",
-  "permissions": ["scripting", "activeTab", "storage", "tabs", "webNavigation", "alarms"],
-  "host_permissions": ["*://appmetrica.yandex.ru/*"],
+  "permissions": ["scripting", "activeTab", "storage", "tabs", "webNavigation"],
+  "host_permissions": [
+    "*://appmetrica.yandex.ru/*",
+    "*://cab.appmetrica.yandex.ru/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["*://appmetrica.yandex.ru/*"],
+      "matches": [
+        "*://appmetrica.yandex.ru/*",
+        "*://cab.appmetrica.yandex.ru/*"
+      ],
       "js": [
         "content/showcurrent.js",
         "content/usertimezone.js",
@@ -24,7 +30,6 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "update.js",
         "data/timezones.json",
         "actions/*.js",
         "background/*.js",

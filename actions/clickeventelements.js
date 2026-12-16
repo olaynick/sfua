@@ -1,10 +1,8 @@
 // actions/clickeventelements.js
-
 (async function () {
-    console.log("Скрипт 'Клик по событиям' запущен");
+    console.log("Скрипт 'Клик по событиям' запущен (CAB Layout v10 - Double Flagging)");
 
     let eventType, key, value;
-
     try {
         const paramsResponse = await chrome.runtime.sendMessage({ action: "getSearchParams" });
         eventType = paramsResponse.eventType ?? 0;
@@ -22,9 +20,8 @@
         8: "error", 9: "open_error", 10: "open_error_screen",
         11: "errorMetric", 12: "offline_tap"
     };
-
-    const selectedEvent = eventMapping[eventType] || "tap";
-
+    const selectedEventName = eventMapping[eventType] || "tap";
+    
     if (window.__SFUA_CLICK_EVENTS_RUNNING__) return;
     window.__SFUA_CLICK_EVENTS_RUNNING__ = true;
 
@@ -59,56 +56,31 @@
         return 300;
     }
 
-    function simulateClickWithCheck(element) {
-        if (!element || element.classList.contains('span_checked')) return;
-        element.click();
-        element.classList.add('span_checked');
-        element.dispatchEvent(new CustomEvent('sfua:spanToggled', {
-            bubbles: true,
-            detail: { checked: true }
-        }));
-    }
-
     async function clickAndSearch() {
-        const iframe = document.querySelector('.iframe-integration__iframe');
-        if (!iframe) {
-            window.sfuaProgress?.searchComplete(false, 'iframe не найден');
-            return;
+        // 1. Собираем список всех кнопок нужного типа ДО начала цикла
+        const toggleButtons = Array.from(document.querySelectorAll('.appmetr-timeline-item__toggle'));
+        
+        const relevantEvents = [];
+        
+        for (const btn of toggleButtons) {
+            const itemName = btn.textContent.trim().toLowerCase();
+            
+            if (itemName === selectedEventName.toLowerCase()) {
+                const timelineItem = btn.closest('.appmetr-timeline-item');
+                if (timelineItem) {
+                    relevantEvents.push({ button: btn, item: timelineItem });
+                }
+            }
         }
 
-        let iframeDoc;
-        try {
-            iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
-        } catch (e) {
-            window.sfuaProgress?.searchComplete(false, 'Нет доступа к iframe');
-            return;
-        }
-
-        if (!iframeDoc) {
-            window.sfuaProgress?.searchComplete(false, 'iframe не загружен');
-            return;
-        }
-
-        iframeDoc.querySelectorAll('.this_one_matches').forEach(el => {
-            el.style.border = '';
-            el.classList.remove('this_one_matches');
-        });
-
-        const allEventSpans = [...iframeDoc.querySelectorAll('span.link__inner')]
-            .filter(span => {
-                const text = span.textContent.trim();
-                return text === selectedEvent && !span.classList.contains('span_checked');
-            });
-
-        const total = allEventSpans.length;
-        console.log(`Найдено "${selectedEvent}": ${total}`);
+        const total = relevantEvents.length;
+        console.log(`[clickeventelements] Найдено "${selectedEventName}" событий: ${total}`);
 
         if (total === 0) {
             window.sfuaProgress?.searchComplete(true, 'Совпадений не найдено');
             return;
         }
 
-        // ✅ Только здесь — когда total известен — обновляем прогресс
         if (typeof window.sfuaProgress !== 'undefined') {
             window.sfuaProgress.setStep(4, "Кликаю по событиям и осуществляю поиск");
         }
@@ -117,60 +89,104 @@
             ? window.sfuaProgress.startProgress("Кликаю по событиям и осуществляю поиск", total)
             : null;
 
-        let eventCounter = 1;
         let foundAny = false;
+        let eventCounter = 1;
 
+        // 2. Обрабатываем каждое событие отдельно
         for (let i = 0; i < total; i++) {
-            const span = allEventSpans[i];
-            simulateClickWithCheck(span);
-            await delay(getRandomPause(total));
+            const { button, item } = relevantEvents[i];
+            
+            // Помечаем кнопку как обработанную
+            button.classList.add('sfua-event-clicked');
 
-            const allParams = iframeDoc.querySelectorAll('.event-details__param');
-            for (const param of allParams) {
-                if (param.classList.contains('check_has_already_been_performed')) continue;
+            // 3. Кликаем по кнопке, чтобы раскрыть детали
+            try {
+                button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                button.click();
+            } catch (e) {
+                console.warn('Ошибка клика по кнопке события:', e);
+            }
 
-                const keyEl = param.querySelector('.event-details__key');
-                const valueEl = param.querySelector('.event-details__value');
-                if (!keyEl || !valueEl) {
-                    param.classList.add('check_has_already_been_performed');
+            // Ждем анимации раскрытия
+            await delay(600); 
+
+            // 4. Ищем параметры ТОЛЬКО внутри текущего item
+            const nameElements = Array.from(item.querySelectorAll('span.appmetr-user-profile-event-details__name'));
+            
+            for (const nameEl of nameElements) {
+                
+                // --- ЛОГИКА ЗАЩИТЫ ОТ ДУБЛЕЙ (Аналог check_has_already_been_performed) ---
+                
+                // Проверяем, был ли уже обработан КЛЮЧ
+                if (nameEl.classList.contains('sfua-param-checked')) continue;
+                
+                // Находим значение
+                let parentContainer = nameEl.parentElement;
+                let valueEl = parentContainer?.querySelector('span.appmetr-user-profile-event-details__value');
+                
+                // Если не нашли в прямом родителе, пробуем уровень выше (в пределах item)
+                if (!valueEl && parentContainer?.parentElement && item.contains(parentContainer.parentElement)) {
+                     valueEl = parentContainer.parentElement.querySelector('span.appmetr-user-profile-event-details__value');
+                }
+
+                // Если значения нет, пропускаем эту запись (некорректная пара)
+                if (!valueEl) {
+                    // Помечаем имя, чтобы не пытаться искать значение повторно для этого же имени
+                    nameEl.classList.add('sfua-param-checked'); 
                     continue;
                 }
 
-                const keyText = keyEl.textContent.trim();
-                const valueText = valueEl.textContent.trim();
+                // Проверяем, был ли уже обработан ЗНАЧЕНИЕ (дополнительная защита)
+                if (valueEl.classList.contains('sfua-param-checked')) {
+                    // Если значение уже проверено, значит пара была обработана ранее.
+                    // Помечаем и имя, чтобы синхронизировать состояние.
+                    nameEl.classList.add('sfua-param-checked');
+                    continue;
+                }
 
+                // --- КОНЕЦ ЛОГИКИ ЗАЩИТЫ ---
+
+                const keyText = nameEl.textContent.trim();
+                const valueText = valueEl.textContent.trim();
+                
+                // 5. Проверка совпадения
                 if (regexKey.test(keyText) && regexValue.test(valueText)) {
                     foundAny = true;
-                    const eventParent = param.closest('.profile-session__event');
-                    const sessionParent = eventParent?.closest('.profile-session_js_inited');
-                    const timeEl = eventParent?.querySelector('.profile-session__event-time');
-                    const dateEl = sessionParent?.querySelector('.profile-session__date');
-
+                    
+                    // Подсветка
+                    valueEl.style.color = '#008D00'; 
+                    nameEl.style.color = '#008D00';
+                    nameEl.style.border = 'none'; 
+                    
+                    // Получаем контекст даты/времени
+                    const sessionParent = item.closest('.appmetr-user-profile-session');
+                    const dateEl = sessionParent?.querySelector('.appmetr-user-profile-session__header span');
+                    const timeEl = item.querySelector('.appmetr-timeline-item__time, [class*="time"]');
+                    
                     const timeText = timeEl?.textContent.trim() || 'время не найдено';
-                    const dateText = dateEl?.textContent.trim() || 'дата не найдено';
+                    const dateText = dateEl?.textContent.trim() || 'дата не найдена';
                     const shortDateText = dateText.split(' ').slice(0, 2).join(' ');
 
                     const anchorId = `found_event_${Date.now()}_${eventCounter++}`;
-                    if (timeEl) timeEl.id = anchorId;
-
-                    const detailsParent = param.closest('.event-details_js_inited');
-                    if (detailsParent) {
-                        detailsParent.classList.add('this_one_matches');
-                        detailsParent.style.border = '2px solid #008D00';
-                    }
-
+                    nameEl.id = anchorId;
+                    
                     window.sfuaProgress?.addResult({ id: anchorId, shortDateText, timeText });
                 }
 
-                param.classList.add('check_has_already_been_performed');
+                // ВАЖНО: Помечаем ОБА элемента после обработки (успешной или неудачной)
+                // Это гарантирует, что следующая итерация скана не тронет эту пару
+                nameEl.classList.add('sfua-param-checked');
+                valueEl.classList.add('sfua-param-checked');
             }
 
-            // ✅ Обновляем прогресс
+            // Обновляем прогресс бар
             if (updateProgress && typeof window.sfuaProgress?.updateProgress === 'function') {
                 window.sfuaProgress.updateProgress(() => {
                     updateProgress(i + 1);
                 });
             }
+            
+            await delay(getRandomPause(total));
         }
 
         window.sfuaProgress?.searchComplete(true, foundAny ? undefined : 'Совпадений не найдено');

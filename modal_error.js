@@ -1,11 +1,16 @@
 // modal_error.js
-
 (function () {
-    console.log("🔧 modal_error.js: Инициализация");
-
+    console.log("🔧 modal_error.js: Инициализация (CAB Layout v4 - Stable State)");
+    
     let modal = null;
-    let currentId = null;
+    let currentId = null;      // Текущий ID элемента для прокрутки
+    let currentFullText = '';  // Текущий полный текст для копирования
+    let autoCloseTimer = null;
     let hasScrolledFromModal = false;
+    
+    // Хранилище полных текстов (на случай, если нужно обратиться по старому ID, 
+    // хотя основная логика теперь использует currentFullText)
+    const fullTextStore = {}; 
 
     function getContainerBottom() {
         const container = document.querySelector('.sfua_error_container');
@@ -21,9 +26,15 @@
         modal.style.left = `${left}px`;
     }
 
+    function resetAutoCloseTimer() {
+        if (autoCloseTimer) clearTimeout(autoCloseTimer);
+        autoCloseTimer = setTimeout(() => {
+            hideModal();
+        }, 15000); // 15 секунд
+    }
+
     function createModal() {
         if (modal) return;
-
         modal = document.createElement('div');
         modal.className = 'sfua_error_modal';
         modal.style.cssText = `
@@ -45,11 +56,7 @@
             word-break: break-word;
             line-height: 1.5;
             transform-origin: top;
-            transition: 
-                transform 0.3s ease,
-                top 0.3s ease,
-                left 0.3s ease,
-                opacity 0.3s ease;
+            transition: transform 0.3s ease, opacity 0.3s ease;
             opacity: 0;
             display: flex;
             align-items: flex-start;
@@ -58,6 +65,7 @@
 
         const textEl = document.createElement('div');
         textEl.style.flex = '1';
+        textEl.className = 'sfua_error_modal_text';
         modal.appendChild(textEl);
 
         const buttonsContainer = document.createElement('div');
@@ -89,41 +97,43 @@
                 <polyline points="19 12 12 19 5 12"></polyline>
             </svg>
         `;
+        
+        // Обработчик клика на скролл
         scrollBtn.addEventListener('click', () => {
-            const iframe = document.querySelector('iframe.iframe-integration__iframe');
-            if (!iframe) return;
-
-            let iframeDoc;
-            try {
-                iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
-            } catch (e) {
+            // Проверка: есть ли актуальный ID?
+            if (!currentId) {
+                console.warn('[Modal] Нет активного ID для прокрутки');
                 return;
             }
 
-            if (!iframeDoc) return;
-
-            const target = iframeDoc.getElementById(currentId);
-            if (!target) return;
-
+            const target = document.getElementById(currentId);
+            
+            if (!target) {
+                console.warn(`[Modal] Элемент с ID ${currentId} не найден в DOM`);
+                return;
+            }
+            
+            // Подсветка цели
             target.style.transition = 'background-color 0.3s ease';
             target.style.backgroundColor = '#fff4f4';
             setTimeout(() => {
                 target.style.backgroundColor = '';
             }, 5000);
-
+            
             requestAnimationFrame(() => {
                 try {
-                    target.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'center'
-                    });
-                } catch (e) {}
+                    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                } catch (e) {
+                    console.error('Ошибка прокрутки:', e);
+                }
             });
-
+            
             hasScrolledFromModal = true;
-            // Уведомляем progress, что был скролл
+            // Уведомляем progress, что был скролл (меняем глаз на синий)
             window.sfuaErrorProgress?.onScrollFromModal?.(currentId);
-            hideModal();
+            
+            // ВАЖНО: Не закрываем модалку здесь! Пользователь просил оставить её открытой.
+            // hideModal(); <- УБРАЛИ ЭТУ СТРОКУ
         });
         buttonsContainer.appendChild(scrollBtn);
 
@@ -139,7 +149,8 @@
             align-items: center;
             justify-content: center;
             cursor: pointer;
-            transition: background-color 0.2s ease;
+            transition: all 0.2s ease;
+            position: relative;
         `;
         copyBtn.innerHTML = `
             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -147,16 +158,54 @@
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
             </svg>
         `;
+        
+        // Tooltip для подтверждения копирования
+        const tooltip = document.createElement('span');
+        tooltip.textContent = 'Скопировано!';
+        tooltip.style.cssText = `
+            position: absolute;
+            bottom: -30px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #48bb78;
+            color: white;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            opacity: 0;
+            transition: opacity 0.2s ease;
+            pointer-events: none;
+            white-space: nowrap;
+        `;
+        copyBtn.appendChild(tooltip);
+
+        // Обработчик клика на копирование
         copyBtn.addEventListener('click', async () => {
-            const text = modal.querySelector('div').textContent;
+            // Берем текст из глобальной переменной currentFullText
+            // Она обновляется каждый раз при открытии новой модалки
+            const textToCopy = currentFullText; 
+            
+            if (!textToCopy) {
+                console.warn('[Modal] Нет текста для копирования');
+                return;
+            }
+
             try {
-                await navigator.clipboard.writeText(text);
+                await navigator.clipboard.writeText(textToCopy);
+                
+                // Визуальная обратная связь
+                tooltip.style.opacity = '1';
                 copyBtn.style.backgroundColor = '#48bb78';
                 copyBtn.style.color = 'white';
+                
                 setTimeout(() => {
+                    tooltip.style.opacity = '0';
                     copyBtn.style.backgroundColor = 'rgb(237, 242, 247)';
                     copyBtn.style.color = 'rgb(74, 85, 104)';
-                }, 1000);
+                }, 1500);
+                
+                // Сбрасываем таймер автозакрытия при взаимодействии
+                resetAutoCloseTimer();
             } catch (err) {
                 console.error('Не удалось скопировать', err);
             }
@@ -168,49 +217,79 @@
     }
 
     function showModal(text, id) {
-        if (currentId === id) return;
-
-        if (modal && currentId !== id) {
-            // Анимация вспышки при смене текста
-            const textEl = modal.querySelector('div');
-            textEl.style.opacity = '0.3';
-            setTimeout(() => {
-                textEl.textContent = text;
-                textEl.style.opacity = '1';
-            }, 50);
-            currentId = id;
-            hasScrolledFromModal = false;
-            updateModalPosition();
+        // Если кликнули по той же самой ошибке — закрываем
+        if (currentId === id && modal) {
+            hideModal();
             return;
         }
 
-        hideModal();
+        // Обновляем состояние МОДУЛЯ
         currentId = id;
+        currentFullText = text; // Сохраняем полный текст
+        
+        // Также сохраняем в стор для безопасности
+        fullTextStore[id] = text; 
+        
         hasScrolledFromModal = false;
 
+        // Функция обрезки текста для отображения (до 200 символов)
+        const truncateText = (str, limit = 200) => {
+            if (str.length <= limit) return str;
+            return str.substring(0, limit) + '...';
+        };
+
+        if (modal) {
+            // Модалка уже открыта — обновляем контент без закрытия
+            const textEl = modal.querySelector('.sfua_error_modal_text');
+            textEl.style.opacity = '0.3';
+            setTimeout(() => {
+                textEl.textContent = truncateText(text);
+                textEl.style.opacity = '1';
+            }, 50);
+            updateModalPosition();
+            resetAutoCloseTimer(); // Перезапускаем таймер
+            return;
+        }
+
+        // Модалки нет — создаем новую
+        hideModal(); // Очищаем возможный мусор
+        
         setTimeout(() => {
             createModal();
-            const textEl = modal.querySelector('div');
-            textEl.textContent = text;
+            const textEl = modal.querySelector('.sfua_error_modal_text');
+            textEl.textContent = truncateText(text);
             updateModalPosition();
             modal.style.opacity = '1';
             modal.style.transform = 'scale(1)';
+            resetAutoCloseTimer(); // Запускаем таймер 15 сек
         }, 10);
     }
 
     function hideModal() {
-        currentId = null;
-        hasScrolledFromModal = false;
-
+        // НЕ сбрасываем currentId и currentFullText полностью, 
+        // чтобы избежать гонок, но можно очистить их для чистоты
+        // Лучше оставить их до следующего открытия, чтобы кнопки работали, 
+        // пока анимация закрытия идет.
+        
+        // Но так как мы закрываем модалку, эти данные становятся нерелевантными.
+        // Оставим их, пока не откроется новая.
+        
+        if (autoCloseTimer) {
+            clearTimeout(autoCloseTimer);
+            autoCloseTimer = null;
+        }
+        
         if (modal) {
             modal.style.transform = 'scale(0)';
             modal.style.opacity = '0';
-
             setTimeout(() => {
                 if (modal) {
                     modal.remove();
                     modal = null;
                 }
+                // Опционально: сбросить state после полного удаления
+                // currentId = null; 
+                // currentFullText = '';
             }, 300);
         }
     }
@@ -225,7 +304,6 @@
     function setupListeners() {
         window.addEventListener('scroll', onScrollOrResize, { passive: true });
         window.addEventListener('resize', onScrollOrResize, { passive: true });
-
         const container = document.querySelector('.sfua_error_container');
         if (container) {
             const resizeObserver = new ResizeObserver(onScrollOrResize);
@@ -233,28 +311,26 @@
         }
     }
 
-    // === Клик вне — закрыть, кроме кнопок прогресса ===
+    // === Клик вне — закрыть ===
     document.addEventListener('click', (e) => {
         if (!modal) return;
-
+        
+        // Проверка: клик по кнопке результата прогресса
         const progressButton = e.target.closest('.sfua_error_result_item');
         if (progressButton) {
-            // Клик по кнопке → обновляем, не закрываем
-            const fullText = progressButton.textContent.replace(/👁️.*$/, '').trim();
-            const eyeIcon = progressButton.querySelector('.eye-icon');
-            const id = eyeIcon?.getAttribute('data-id');
-            if (id) {
-                showModal(fullText, id);
-            }
+            return; // Обработка идет в progress_error.js
+        }
+        
+        // Проверка: клик внутри самой модалки (кнопки, текст)
+        if (modal.contains(e.target)) {
             return;
         }
 
-        if (!modal.contains(e.target)) {
-            hideModal();
-        }
+        // Клик в пустое место — закрываем
+        hideModal();
     });
 
-    // === Нажатие Esc — закрыть модалку ===
+    // === Нажатие Esc — закрыть ===
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             hideModal();
@@ -270,9 +346,7 @@
                 updateModalPosition();
             }
         },
-        onButtonLeave() {
-            // не закрываем
-        },
+        onButtonLeave() {},
         hasScrolled() {
             return hasScrolledFromModal;
         }
